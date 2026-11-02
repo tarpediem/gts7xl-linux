@@ -794,6 +794,12 @@ config VIDEO_S5C73M3
 	  This is a V4L2 sensor driver for Samsung S5C73M3
 	  8 Mpixel camera.
 
+config VIDEO_S5K_TAB
+	tristate "Samsung S5K4HA and S5K5E9 sensors of the Galaxy Tab S7+"
+	select V4L2_CCI_I2C
+	help
+	  Front and ultrawide camera sensors of the Galaxy Tab S7+.
+
 config VIDEO_S5K3M5
 	tristate "Samsung S5K3M5 sensor support"
 	select V4L2_CCI_I2C
