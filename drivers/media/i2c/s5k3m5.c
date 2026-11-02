@@ -610,6 +610,50 @@ static const struct cci_reg_sequence s5k3m5_4128x3096_30fps_mode[] = {
 	{ CCI_REG16(0x0d08), 0x0000 },
 };
 
+static const struct cci_reg_sequence s5k3m5_1008x756_mode[] = {
+	{ CCI_REG16(0x6000), 0x0005 },
+	{ CCI_REG16(0xfcfc), 0x2000 },
+	{ CCI_REG16(0x0e4c), 0x0101 },
+	{ CCI_REG16(0x0e4a), 0x0041 },
+	{ CCI_REG16(0xfcfc), 0x4000 },
+	{ CCI_REG16(0x6000), 0x0085 },
+	{ CCI_REG16(0x0114), 0x0300 },
+	{ CCI_REG16(0x0136), 0x1333 },
+	{ CCI_REG16(0x0202), 0x0100 },
+	{ CCI_REG16(0x0204), 0x0020 },
+	{ CCI_REG16(0x020e), 0x0100 },
+	{ CCI_REG16(0x021e), 0x0000 },
+	{ CCI_REG16(0x0226), 0x0100 },
+	{ CCI_REG16(0x0230), 0x0100 },
+	{ CCI_REG16(0x0304), 0x0006 },
+	{ CCI_REG16(0x0306), 0x012e },
+	{ CCI_REG16(0x030c), 0x0000 },
+	{ CCI_REG16(0x030e), 0x0002 },
+	{ CCI_REG16(0x0310), 0x0048 },
+	{ CCI_REG16(0x0312), 0x0000 },
+	{ CCI_REG16(0x0340), 0x033e },
+	{ CCI_REG16(0x0342), 0x12f0 },
+	{ CCI_REG16(0x0344), 0x0060 },
+	{ CCI_REG16(0x0346), 0x0038 },
+	{ CCI_REG16(0x0348), 0x101f },
+	{ CCI_REG16(0x034a), 0x0c07 },
+	{ CCI_REG16(0x034c), 0x03f0 },
+	{ CCI_REG16(0x034e), 0x02f4 },
+	{ CCI_REG16(0x0350), 0x0000 },
+	{ CCI_REG16(0x0352), 0x0000 },
+	{ CCI_REG16(0x0380), 0x0001 },
+	{ CCI_REG16(0x0382), 0x0001 },
+	{ CCI_REG16(0x0384), 0x0001 },
+	{ CCI_REG16(0x0386), 0x0007 },
+	{ CCI_REG16(0x0402), 0x1010 },
+	{ CCI_REG16(0x0404), 0x4000 },
+	{ CCI_REG16(0x0900), 0x0114 },
+	{ CCI_REG16(0x0d00), 0x0000 },
+	{ CCI_REG16(0x0d02), 0x0000 },
+	{ CCI_REG16(0x0d06), 0x0000 },
+	{ CCI_REG16(0x0d08), 0x0000 },
+};
+
 static const struct s5k3m5_mode s5k3m5_supported_modes[] = {
 	{
 		.width = 4128,
@@ -620,6 +664,17 @@ static const struct s5k3m5_mode s5k3m5_supported_modes[] = {
 		.reg_list = {
 			.regs = s5k3m5_4128x3096_30fps_mode,
 			.num_regs = ARRAY_SIZE(s5k3m5_4128x3096_30fps_mode),
+		},
+	},
+	{
+		.width = 1008,
+		.height = 756,
+		.hts = 4848,
+		.vts = 3322,
+		.exposure = 256,
+		.reg_list = {
+			.regs = s5k3m5_1008x756_mode,
+			.num_regs = ARRAY_SIZE(s5k3m5_1008x756_mode),
 		},
 	},
 };
