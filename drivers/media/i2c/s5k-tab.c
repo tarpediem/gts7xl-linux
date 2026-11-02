@@ -478,8 +478,9 @@ static int s5ktab_power_on(struct device *dev)
 		regulator_bulk_disable(ARRAY_SIZE(s->supplies), s->supplies);
 		return ret;
 	}
+	usleep_range(2000, 3000);
 	gpiod_set_value_cansleep(s->reset, 0);
-	usleep_range(10000, 15000);
+	usleep_range(20000, 25000);
 	return 0;
 }
 
