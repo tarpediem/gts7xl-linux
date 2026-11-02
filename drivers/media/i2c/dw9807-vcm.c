@@ -7,6 +7,7 @@
 #include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/pm_runtime.h>
+#include <linux/regulator/consumer.h>
 #include <media/v4l2-ctrls.h>
 #include <media/v4l2-device.h>
 
@@ -39,6 +40,7 @@
 #define MAX_RETRY		10
 
 struct dw9807_device {
+	struct regulator *vdd;
 	struct v4l2_ctrl_handler ctrls_vcm;
 	struct v4l2_subdev sd;
 	u16 current_val;
@@ -185,6 +187,10 @@ static int dw9807_probe(struct i2c_client *client)
 	if (dw9807_dev == NULL)
 		return -ENOMEM;
 
+	dw9807_dev->vdd = devm_regulator_get(&client->dev, "vdd");
+	if (IS_ERR(dw9807_dev->vdd))
+		return PTR_ERR(dw9807_dev->vdd);
+
 	v4l2_i2c_subdev_init(&dw9807_dev->sd, client, &dw9807_ops);
 	dw9807_dev->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
 	dw9807_dev->sd.internal_ops = &dw9807_int_ops;
@@ -202,6 +208,11 @@ static int dw9807_probe(struct i2c_client *client)
 	rval = v4l2_async_register_subdev(&dw9807_dev->sd);
 	if (rval < 0)
 		goto err_cleanup;
+
+	rval = regulator_enable(dw9807_dev->vdd);
+	if (rval)
+		goto err_cleanup;
+	usleep_range(12000, 15000);
 
 	pm_runtime_set_active(&client->dev);
 	pm_runtime_enable(&client->dev);
@@ -254,6 +265,8 @@ static int __maybe_unused dw9807_vcm_suspend(struct device *dev)
 		return ret;
 	}
 
+	regulator_disable(dw9807_dev->vdd);
+
 	return 0;
 }
 
@@ -270,6 +283,14 @@ static int  __maybe_unused dw9807_vcm_resume(struct device *dev)
 	struct dw9807_device *dw9807_dev = sd_to_dw9807_vcm(sd);
 	const char tx_data[2] = { DW9807_CTL_ADDR, 0x00 };
 	int ret, val;
+
+
+	ret = regulator_enable(dw9807_dev->vdd);
+	if (ret)
+		return ret;
+
+	/* The dw9808 needs time to wake up before it answers */
+	usleep_range(12000, 15000);
 
 	/* Power on */
 	ret = i2c_master_send(client, tx_data, sizeof(tx_data));
