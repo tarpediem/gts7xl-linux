@@ -542,8 +542,11 @@ static int s5ktab_set_fmt(struct v4l2_subdev *sd, struct v4l2_subdev_state *stat
 	__v4l2_ctrl_modify_range(s->vblank, m->vts - m->height, S5KTAB_VTS_MAX - m->height, 1,
 				 m->vts - m->height);
 	__v4l2_ctrl_s_ctrl(s->vblank, m->vts - m->height);
+	/*
+	 * Keep the exposure, clamped to the new range: the modes of each sensor
+	 * share HTS, so it means the same time, and AGC need not start again.
+	 */
 	__v4l2_ctrl_modify_range(s->exposure, 2, m->vts - S5KTAB_EXPOSURE_MARGIN, 1, m->vts / 4);
-	__v4l2_ctrl_s_ctrl(s->exposure, m->vts / 4);
 	return 0;
 }
 

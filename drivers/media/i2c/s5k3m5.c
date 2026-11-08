@@ -940,7 +940,12 @@ static int s5k3m5_set_pad_format(struct v4l2_subdev *sd,
 	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY || s5k3m5->mode == mode)
 		goto set_format;
 
-	/* Update limits and set FPS and exposure to default values */
+	/*
+	 * Update limits and set FPS to the mode default. Keep the exposure, clamped
+	 * to the new range: all modes share HTS and the pixel clock, so a line lasts
+	 * as long in each, and resetting it made the first frames after a mode
+	 * switch (preview to photo) many times too dark while AGC climbed back.
+	 */
 	hblank = mode->hts - mode->width;
 	__v4l2_ctrl_modify_range(s5k3m5->hblank, hblank, hblank, 1, hblank);
 
@@ -953,7 +958,6 @@ static int s5k3m5_set_pad_format(struct v4l2_subdev *sd,
 	__v4l2_ctrl_modify_range(s5k3m5->exposure, S5K3M5_EXPOSURE_MIN,
 				 exposure_max, S5K3M5_EXPOSURE_STEP,
 				 mode->exposure);
-	__v4l2_ctrl_s_ctrl(s5k3m5->exposure, mode->exposure);
 
 	if (s5k3m5->sd.ctrl_handler->error)
 		return s5k3m5->sd.ctrl_handler->error;
