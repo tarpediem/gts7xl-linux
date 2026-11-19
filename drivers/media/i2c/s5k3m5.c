@@ -862,16 +862,49 @@ error_free_hdlr:
 	return ret;
 }
 
+/*
+ * The mode tables set the PLLs for a 24 MHz MCLK: video timing 24 / 6 * 241 =
+ * 964 MHz, output 24 / 3 * op_mult (8 MHz * 90 or 99). With a 19.2 MHz MCLK
+ * (Samsung boards) divide by 4 instead: video timing 4.8 MHz * 201 = 964.8 MHz
+ * (+0.08 %, frame timing unchanged otherwise), output 4.8 MHz * op_mult * 5 / 3
+ * = the same 720 or 792 MHz, so the CSI-2 link frequency does not change.
+ */
+static void s5k3m5_set_pll_19p2mhz(struct s5k3m5 *s5k3m5,
+				   const struct s5k3m5_reg_list *reg_list,
+				   int *err)
+{
+	u64 op_mult = 0;
+	unsigned int i;
+
+	if (*err)
+		return;
+	for (i = 0; i < reg_list->num_regs; i++)
+		if (reg_list->regs[i].reg == CCI_REG16(0x0310))
+			op_mult = reg_list->regs[i].val;
+	if (!op_mult || op_mult % 3) {
+		dev_err(s5k3m5->dev, "no 19.2 MHz PLL for op multiplier %llu\n",
+			op_mult);
+		*err = -EINVAL;
+		return;
+	}
+
+	cci_write(s5k3m5->regmap, CCI_REG16(0x0304), 4, err);
+	cci_write(s5k3m5->regmap, CCI_REG16(0x0306), 201, err);
+	cci_write(s5k3m5->regmap, CCI_REG16(0x030e), 4, err);
+	cci_write(s5k3m5->regmap, CCI_REG16(0x0310), op_mult * 5 / 3, err);
+}
+
 static int s5k3m5_enable_streams(struct v4l2_subdev *sd,
 				 struct v4l2_subdev_state *state, u32 pad,
 				 u64 streams_mask)
 {
 	struct s5k3m5 *s5k3m5 = to_s5k3m5(sd);
 	const struct s5k3m5_reg_list *reg_list = &s5k3m5->mode->reg_list;
+	unsigned long mclk;
 	int ret;
 
-	/* The mode tables are for a 24 MHz MCLK only */
-	if (clk_get_rate(s5k3m5->mclk) != S5K3M5_MCLK_FREQ_24MHZ)
+	mclk = clk_get_rate(s5k3m5->mclk);
+	if (mclk != S5K3M5_MCLK_FREQ_24MHZ && mclk != S5K3M5_MCLK_FREQ_19P2MHZ)
 		return -EOPNOTSUPP;
 
 	ret = pm_runtime_resume_and_get(s5k3m5->dev);
@@ -902,6 +935,8 @@ static int s5k3m5_enable_streams(struct v4l2_subdev *sd,
 			    ARRAY_SIZE(init_array_setting), &ret);
 	cci_multi_reg_write(s5k3m5->regmap, reg_list->regs,
 			    reg_list->num_regs, &ret);
+	if (mclk == S5K3M5_MCLK_FREQ_19P2MHZ)
+		s5k3m5_set_pll_19p2mhz(s5k3m5, reg_list, &ret);
 	if (ret)
 		goto error;
 
@@ -1242,9 +1277,8 @@ static int s5k3m5_probe(struct i2c_client *client)
 
 	freq = clk_get_rate(s5k3m5->mclk);
 	if (freq == S5K3M5_MCLK_FREQ_19P2MHZ)
-		/* Samsung boards (gts7xl): probe and identify only */
-		dev_warn(s5k3m5->dev,
-			 "MCLK 19.2 MHz: no register tables, streaming disabled\n");
+		/* Samsung boards (gts7xl), see s5k3m5_set_pll_19p2mhz() */
+		dev_info(s5k3m5->dev, "MCLK 19.2 MHz: PLL dividers adjusted\n");
 	else if (freq != S5K3M5_MCLK_FREQ_24MHZ)
 		return dev_err_probe(s5k3m5->dev, -EINVAL,
 				     "MCLK clock frequency %lu is not supported\n",
