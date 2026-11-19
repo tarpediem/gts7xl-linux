@@ -994,6 +994,10 @@
 	dai@1 {
 		reg = <MSM_FRONTEND_DAI_MULTIMEDIA2>;
 	};
+
+	dai@2 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA3>;
+	};
 };
 
 &qupv3_id_0 {
@@ -1052,6 +1056,14 @@
 		};
 	};
 
+	mm3-dai-link {
+		link-name = "MultiMedia3";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA3>;
+		};
+	};
+
 	speaker-dai-link {
 		link-name = "Speaker Playback";
 
@@ -1071,6 +1083,23 @@
 		codec {
 			sound-dai = <&spk_amp_tl 0>, <&spk_amp_tr 0>,
 				    <&spk_amp_bl 0>, <&spk_amp_br 0>;
+		};
+	};
+
+	/* digital microphones on the VA macro (stock "VA DMIC0/1") */
+	va-dai-link {
+		link-name = "VA Capture";
+
+		cpu {
+			sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+
+		codec {
+			sound-dai = <&vamacro 0>;
 		};
 	};
 };
@@ -1329,6 +1358,14 @@
 	vdda33-supply = <&vreg_l2a_3p1>;
 
 	status = "okay";
+};
+
+/* stock va-macro: DMIC0/1 on LPI gpio6/7, micbias from pm8150_s4, 600 kHz */
+&vamacro {
+	pinctrl-0 = <&dmic01_active>;
+	pinctrl-names = "default";
+	vdd-micb-supply = <&vreg_s4a_1p8>;
+	qcom,dmic-sample-rate = <600000>;
 };
 
 /*
