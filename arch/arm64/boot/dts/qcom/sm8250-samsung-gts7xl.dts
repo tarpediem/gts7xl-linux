@@ -1360,9 +1360,27 @@
 	status = "okay";
 };
 
-/* stock va-macro: DMIC0/1 on LPI gpio6/7, micbias from pm8150_s4, 600 kHz */
+/* stock va-macro: DMIC0-3 on LPI gpio6-9, micbias from pm8150_s4, 600 kHz */
+&lpass_tlmm {
+	/* stock cdc_dmic23_pinctrl: DMIC2 clock gpio8, data gpio9 */
+	dmic23_active: dmic23-active-state {
+		clk-pins {
+			pins = "gpio8";
+			function = "dmic2_clk";
+			drive-strength = <8>;
+			output-high;
+		};
+
+		data-pins {
+			pins = "gpio9";
+			function = "dmic2_data";
+			drive-strength = <8>;
+		};
+	};
+};
+
 &vamacro {
-	pinctrl-0 = <&dmic01_active>;
+	pinctrl-0 = <&dmic01_active>, <&dmic23_active>;
 	pinctrl-names = "default";
 	vdd-micb-supply = <&vreg_s4a_1p8>;
 	qcom,dmic-sample-rate = <600000>;
