@@ -265,7 +265,7 @@ static u32 size_vpss_lb(u32 width, u32 height, u32 num_vpp_pipes)
 	return size;
 }
 
-static u32 size_h264d_hw_bin_buffer(u32 width, u32 height)
+static u32 size_h264d_hw_bin_buffer(u32 width, u32 height, u32 num_vpp_pipes)
 {
 	u32 size_yuv, size_bin_hdr, size_bin_res;
 	u32 size = 0;
@@ -277,26 +277,31 @@ static u32 size_h264d_hw_bin_buffer(u32 width, u32 height)
 
 	size_bin_hdr = size_yuv * H264_CABAC_HDR_RATIO_HD_TOT;
 	size_bin_res = size_yuv * H264_CABAC_RES_RATIO_HD_TOT;
-	size_bin_hdr = ALIGN(size_bin_hdr, HFI_DMA_ALIGNMENT);
-	size_bin_res = ALIGN(size_bin_res, HFI_DMA_ALIGNMENT);
+	/* The firmware splits the bin buffer between the VPP pipes. */
+	size_bin_hdr = ALIGN(size_bin_hdr / num_vpp_pipes, HFI_DMA_ALIGNMENT) *
+		       num_vpp_pipes;
+	size_bin_res = ALIGN(size_bin_res / num_vpp_pipes, HFI_DMA_ALIGNMENT) *
+		       num_vpp_pipes;
 	size = size_bin_hdr + size_bin_res;
 
 	return size;
 }
 
-static u32 h264d_scratch_size(u32 width, u32 height, bool is_interlaced)
+static u32 h264d_scratch_size(u32 width, u32 height, bool is_interlaced,
+			      u32 num_vpp_pipes)
 {
 	u32 aligned_width = ALIGN(width, 16);
 	u32 aligned_height = ALIGN(height, 16);
 	u32 size = 0;
 
 	if (!is_interlaced)
-		size = size_h264d_hw_bin_buffer(aligned_width, aligned_height);
+		size = size_h264d_hw_bin_buffer(aligned_width, aligned_height,
+						num_vpp_pipes);
 
 	return size;
 }
 
-static u32 size_h265d_hw_bin_buffer(u32 width, u32 height)
+static u32 size_h265d_hw_bin_buffer(u32 width, u32 height, u32 num_vpp_pipes)
 {
 	u32 size_yuv, size_bin_hdr, size_bin_res;
 	u32 size = 0;
@@ -307,26 +312,31 @@ static u32 size_h265d_hw_bin_buffer(u32 width, u32 height)
 		((BIN_BUFFER_THRESHOLD * 3) >> 1) : ((product * 3) >> 1);
 	size_bin_hdr = size_yuv * H265_CABAC_HDR_RATIO_HD_TOT;
 	size_bin_res = size_yuv * H265_CABAC_RES_RATIO_HD_TOT;
-	size_bin_hdr = ALIGN(size_bin_hdr, HFI_DMA_ALIGNMENT);
-	size_bin_res = ALIGN(size_bin_res, HFI_DMA_ALIGNMENT);
+	size_bin_hdr = ALIGN(size_bin_hdr / num_vpp_pipes, HFI_DMA_ALIGNMENT) *
+		       num_vpp_pipes;
+	size_bin_res = ALIGN(size_bin_res / num_vpp_pipes, HFI_DMA_ALIGNMENT) *
+		       num_vpp_pipes;
 	size = size_bin_hdr + size_bin_res;
 
 	return size;
 }
 
-static u32 h265d_scratch_size(u32 width, u32 height, bool is_interlaced)
+static u32 h265d_scratch_size(u32 width, u32 height, bool is_interlaced,
+			      u32 num_vpp_pipes)
 {
 	u32 aligned_width = ALIGN(width, 16);
 	u32 aligned_height = ALIGN(height, 16);
 	u32 size = 0;
 
 	if (!is_interlaced)
-		size = size_h265d_hw_bin_buffer(aligned_width, aligned_height);
+		size = size_h265d_hw_bin_buffer(aligned_width, aligned_height,
+						num_vpp_pipes);
 
 	return size;
 }
 
-static u32 vpxd_scratch_size(u32 width, u32 height, bool is_interlaced)
+static u32 vpxd_scratch_size(u32 width, u32 height, bool is_interlaced,
+			     u32 num_vpp_pipes)
 {
 	u32 aligned_width = ALIGN(width, 16);
 	u32 aligned_height = ALIGN(height, 16);
@@ -346,14 +356,17 @@ static u32 vpxd_scratch_size(u32 width, u32 height, bool is_interlaced)
 		binbufer2_size *= VPX_DECODER_FRAME_CONCURENCY_LVL *
 				  VPX_DECODER_FRAME_BIN_RES_BUDGET_RATIO_NUM /
 				  VPX_DECODER_FRAME_BIN_RES_BUDGET_RATIO_DEN;
-		size = ALIGN(binbuffer1_size + binbufer2_size,
-			     HFI_DMA_ALIGNMENT);
+		size = (ALIGN(binbuffer1_size / num_vpp_pipes,
+			      HFI_DMA_ALIGNMENT) +
+			ALIGN(binbufer2_size / num_vpp_pipes,
+			      HFI_DMA_ALIGNMENT)) * num_vpp_pipes;
 	}
 
 	return size;
 }
 
-static u32 mpeg2d_scratch_size(u32 width, u32 height, bool is_interlaced)
+static u32 mpeg2d_scratch_size(u32 width, u32 height, bool is_interlaced,
+			       u32 num_vpp_pipes)
 {
 	return 0;
 }
@@ -1048,7 +1061,8 @@ static u32 mpeg2d_persist1_size(void)
 }
 
 struct dec_bufsize_ops {
-	u32 (*scratch)(u32 width, u32 height, bool is_interlaced);
+	u32 (*scratch)(u32 width, u32 height, bool is_interlaced,
+		       u32 num_vpp_pipes);
 	u32 (*scratch1)(u32 width, u32 height, u32 min_buf_count,
 			bool split_mode_enabled, u32 num_vpp_pipes);
 	u32 (*persist1)(void);
@@ -1242,7 +1256,8 @@ static int bufreq_dec(struct hfi_plat_buffers_params *params, u32 buftype,
 				venus_helper_get_framesz_raw(params->hfi_dpb_color_fmt,
 							     out_width, out_height);
 	} else if (buftype == HFI_BUFFER_INTERNAL_SCRATCH(version)) {
-		bufreq->size = dec_ops->scratch(width, height, is_interlaced);
+		bufreq->size = dec_ops->scratch(width, height, is_interlaced,
+						num_vpp_pipes);
 	} else if (buftype == HFI_BUFFER_INTERNAL_SCRATCH_1(version)) {
 		bufreq->size = dec_ops->scratch1(width, height, VB2_MAX_FRAME,
 						 is_secondary_output,
