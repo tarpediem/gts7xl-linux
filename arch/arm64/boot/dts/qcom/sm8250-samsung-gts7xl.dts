@@ -1330,3 +1330,13 @@
 
 	status = "okay";
 };
+
+/*
+ * Video core (VPU 2.0 / IRIS2), Venus driver. The firmware is Samsung-signed
+ * (VIDEO.VPU.1.0, stock NON-HLOS image/venus.*, tools/extract-venus.py); it is
+ * loaded into video_mem above, which stock moves to 0x8d900000.
+ */
+&venus {
+	firmware-name = "qcom/sm8250/samsung/gts7xl/venus.mbn";
+	status = "okay";
+};
