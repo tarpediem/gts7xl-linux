@@ -9,6 +9,7 @@
 
 #include <linux/bitfield.h>
 #include <linux/devm-helpers.h>
+#include <linux/delay.h>
 #include <linux/i2c.h>
 #include <linux/iio/consumer.h>
 #include <linux/interrupt.h>
@@ -48,6 +49,15 @@ static const char *max77705_charger_manufacturer	= "Maxim Integrated";
 #define MAX77705_CC_CCSTAT		GENMASK(2, 0)	/* attach state */
 #define MAX77705_CC_CCSTAT_SINK		1
 #define MAX77705_CC_CCSTAT_SOURCE	2	/* a sink is attached: host role */
+/* USB-C firmware mailbox, as the vendor max77705_usbc driver uses it */
+#define MAX77705_USBC_REG_OPCODE	0x21	/* opcode, then its data */
+#define MAX77705_USBC_REG_OPCODE_END	0x41	/* 0 closes a short command */
+#define MAX77705_USBC_REG_OPCODE_RESP	0x51	/* echo of the opcode, then data */
+#define MAX77705_USBC_OP_CTRL1_W	0x06	/* USB data switch */
+#define MAX77705_USBC_COM_USB		0x09	/* D+/D- to the SoC */
+#define MAX77705_USBC_OP_FACTORY_TEST	0x54	/* data 0: firmware auto VBUS off */
+#define MAX77705_USBC_OP_SET_ALTERNATEMODE 0x55	/* 1: source capability, 3: + VDM */
+#define MAX77705_USBC_CMD_WAIT_MS	300
 #define MAX77705_CC_DEBOUNCE		2	/* equal reads before a role change */
 #define MAX77705_USBC_POLL_MS		1000
 #define MAX77705_BYP_DTLS_OTG_OVC	BIT(0)	/* vendor: bypass (OTG) over-current */
@@ -1412,6 +1422,51 @@ static void max77705_set_role(struct max77705_charger_data *chg, enum usb_role r
 			 chg->cc_stat);
 }
 
+/* one mailbox command with one data byte; the answer must echo the opcode */
+static int max77705_usbc_cmd(struct max77705_charger_data *chg, u8 opcode, u8 val)
+{
+	union i2c_smbus_data data;
+	int ret;
+
+	data.block[0] = 2;
+	data.block[1] = opcode;
+	data.block[2] = val;
+	ret = i2c_smbus_xfer(chg->usbc_adap, MAX77705_USBC_ADDR, 0, I2C_SMBUS_WRITE,
+			     MAX77705_USBC_REG_OPCODE, I2C_SMBUS_I2C_BLOCK_DATA, &data);
+	if (ret)
+		return ret;
+	data.byte = 0;
+	ret = i2c_smbus_xfer(chg->usbc_adap, MAX77705_USBC_ADDR, 0, I2C_SMBUS_WRITE,
+			     MAX77705_USBC_REG_OPCODE_END, I2C_SMBUS_BYTE_DATA, &data);
+	if (ret)
+		return ret;
+	msleep(MAX77705_USBC_CMD_WAIT_MS);
+	ret = i2c_smbus_xfer(chg->usbc_adap, MAX77705_USBC_ADDR, 0, I2C_SMBUS_READ,
+			     MAX77705_USBC_REG_OPCODE_RESP, I2C_SMBUS_BYTE_DATA, &data);
+	if (ret)
+		return ret;
+	if (data.byte != opcode) {
+		dev_warn(chg->dev, "USB-C command 0x%02x: answered 0x%02x\n", opcode, data.byte);
+		return -EIO;
+	}
+	return 0;
+}
+
+/*
+ * Let the firmware present itself as a source, so that it detects OTG
+ * adapters. Firmware "auto VBUS" goes off first: only the checked boost path
+ * above may drive VBUS.
+ */
+static int max77705_usbc_source_setup(struct max77705_charger_data *chg, u8 mode)
+{
+	int ret;
+
+	ret = max77705_usbc_cmd(chg, MAX77705_USBC_OP_FACTORY_TEST, 0x00);
+	if (ret)
+		return ret;
+	return max77705_usbc_cmd(chg, MAX77705_USBC_OP_SET_ALTERNATEMODE, mode);
+}
+
 static void max77705_usbc_work(struct work_struct *work)
 {
 	struct max77705_charger_data *chg =
@@ -1431,6 +1486,14 @@ static void max77705_usbc_work(struct work_struct *work)
 	}
 
 	mutex_lock(&chg->lock);
+	/* once, if the board asks for it: without it OTG adapters are not detected */
+	if (chg->usbc_boot_mode) {
+		if (max77705_usbc_source_setup(chg, chg->usbc_boot_mode))
+			dev_warn(chg->dev, "USB-C source setup failed, OTG adapters not detected\n");
+		else
+			chg->usbc_source_mode = chg->usbc_boot_mode;
+		chg->usbc_boot_mode = 0;
+	}
 	raw = max77705_read_cc_stat(chg);
 	if (raw == chg->cc_stat_seen) {
 		if (chg->cc_stat_count < MAX77705_CC_DEBOUNCE)
@@ -1446,6 +1509,10 @@ static void max77705_usbc_work(struct work_struct *work)
 	if (raw >= 0 && chg->cc_stat_count >= MAX77705_CC_DEBOUNCE && raw != chg->cc_stat) {
 		chg->cc_stat = raw;
 		if (raw == MAX77705_CC_CCSTAT_SOURCE) {
+			/* the firmware leaves the data switch open after a detach */
+			if (chg->usbc_source_mode &&
+			    max77705_usbc_cmd(chg, MAX77705_USBC_OP_CTRL1_W, MAX77705_USBC_COM_USB))
+				dev_warn(chg->dev, "USB data switch not set\n");
 			max77705_set_role(chg, USB_ROLE_HOST);
 			max77705_boost_on(chg);
 		} else {
@@ -1492,6 +1559,37 @@ static void max77705_usbc_stop(void *data)
 	}
 	mutex_unlock(&chg->lock);
 }
+
+static ssize_t usbc_source_mode_show(struct device *dev, struct device_attribute *attr,
+				     char *buf)
+{
+	struct max77705_charger_data *chg = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", chg->usbc_source_mode);
+}
+
+static ssize_t usbc_source_mode_store(struct device *dev, struct device_attribute *attr,
+				      const char *buf, size_t count)
+{
+	struct max77705_charger_data *chg = dev_get_drvdata(dev);
+	u8 mode;
+	int ret;
+
+	ret = kstrtou8(buf, 0, &mode);
+	if (ret)
+		return ret;
+	if (mode != 1 && mode != 3)
+		return -EINVAL;
+
+	mutex_lock(&chg->lock);
+	ret = chg->usbc_ready ? max77705_usbc_source_setup(chg, mode) : -ENODEV;
+	if (!ret)
+		chg->usbc_source_mode = mode;
+	mutex_unlock(&chg->lock);
+
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_RW(usbc_source_mode);
 
 static ssize_t otg_vbus_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -1553,6 +1651,7 @@ static DEVICE_ATTR_RW(usb_role_auto);
 static struct attribute *max77705_usbc_attrs[] = {
 	&dev_attr_otg_vbus.attr,
 	&dev_attr_usb_role_auto.attr,
+	&dev_attr_usbc_source_mode.attr,
 	NULL
 };
 
@@ -1588,6 +1687,7 @@ static void max77705_safety_stop(void *data)
 
 static int max77705_charger_probe(struct i2c_client *i2c)
 {
+	u32 val;
 	struct power_supply_config pscfg = {};
 	struct max77705_charger_data *chg;
 	struct regmap_irq_chip *chip_desc;
@@ -1745,6 +1845,9 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 		device_property_read_u32(dev, "maxim,otg-min-capacity-percent",
 					 &chg->otg_soc_min);
 		chg->otg_soc_min = clamp(chg->otg_soc_min, 5U, 100U);
+		if (!device_property_read_u32(dev, "maxim,usbc-source-mode", &val) &&
+		    (val == 1 || val == 3))
+			chg->usbc_boot_mode = val;
 
 		ret = devm_request_threaded_irq(dev, regmap_irq_get_virq(irq_data, MAX77705_BYP_I),
 						NULL, max77705_byp_irq, IRQF_TRIGGER_NONE,
