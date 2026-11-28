@@ -67,6 +67,14 @@ properties:
       it, the charger can also supply VBUS (OTG boost, 900 mA) to an
       attached sink, off until enabled from userspace.
 
+  maxim,usbc-source-mode:
+    description:
+      Ask the USB-C firmware at boot to present itself as a source, so that it
+      detects attached sinks (OTG adapters). 1 enables source capability, 3
+      adds vendor defined messages. Firmware automatic VBUS is switched off first.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 3]
+
   maxim,otg-min-capacity-percent:
     description:
       No VBUS output below this battery capacity.
@@ -96,6 +104,7 @@ dependencies:
   maxim,typec-3000ma-input-current-limit-microamp: [ maxim,dcp-input-current-limit-microamp ]
   usb-role-switch: [ maxim,dcp-input-current-limit-microamp ]
   maxim,otg-min-capacity-percent: [ usb-role-switch ]
+  maxim,usbc-source-mode: [ usb-role-switch ]
 
 required:
   - compatible

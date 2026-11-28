@@ -245,6 +245,8 @@ struct max77705_charger_data {
 	int			cc_stat_seen;	/* last raw CCStat */
 	int			cc_stat_count;	/* consecutive equal reads */
 	bool			otg_vbus_auto;	/* boost allowed (sysfs, default off) */
+	u8			usbc_source_mode; /* last SET_ALTERNATEMODE, 0 = none */
+	u8			usbc_boot_mode;	/* from DT, sent once by the first poll */
 	bool			boost_on;	/* we turned the OTG boost on */
 	bool			boost_fault;	/* tripped: no boost until detach */
 	unsigned int		otg_soc_min;	/* no boost below this capacity, % */
