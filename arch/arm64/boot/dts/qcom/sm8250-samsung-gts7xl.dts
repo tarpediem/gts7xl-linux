@@ -672,6 +672,8 @@
 		/* data role from the USB-C attach state; VBUS output off until enabled */
 		usb-role-switch = <&usb_1_dwc3>;
 		maxim,otg-min-capacity-percent = <15>;
+		/* firmware source capability at boot: detects OTG adapters */
+		maxim,usbc-source-mode = <1>;
 		maxim,safety-timer-sec = <36000>;
 	};
 
