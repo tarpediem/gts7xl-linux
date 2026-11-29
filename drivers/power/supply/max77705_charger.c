@@ -68,11 +68,10 @@ static const char *max77705_charger_manufacturer	= "Maxim Integrated";
 #define MAX77705_SOC_END_DEFAULT	80	/* % of capacity, battery longevity */
 #define MAX77705_SOC_START_DEFAULT	75
 /*
- * Highest charge current on a positively detected DCP. Stock charges at
- * 2100 mA on a Samsung TA (cable-info default_charging_current); this stays
- * well below it.
+ * Highest charge current on a positively detected DCP: what stock uses on a
+ * Samsung TA (cable-info default_charging_current), never above it.
  */
-#define MAX77705_CC_DCP_CEIL_UA	1500000
+#define MAX77705_CC_DCP_CEIL_UA	2100000
 
 static const struct regmap_config max77705_chg_regmap_config = {
 	.reg_base = MAX77705_CHG_REG_BASE,
