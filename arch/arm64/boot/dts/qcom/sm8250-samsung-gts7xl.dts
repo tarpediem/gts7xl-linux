@@ -398,14 +398,24 @@
 		};
 	};
 
-	/* end of the DisplayPort chain; without it the whole display would defer */
-	usbc-dp-connector {
-		compatible = "dp-connector";
-		type = "full-size";
+	/*
+	 * AUX switch of the USB-C SBU pins (stock qcom,aux-en-gpio, active low,
+	 * and qcom,aux-sel-gpio).
+	 */
+	usb-sbu-mux {
+		compatible = "gpio-sbu-mux";
+
+		enable-gpios = <&tlmm 10 GPIO_ACTIVE_LOW>;
+		select-gpios = <&tlmm 47 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&usb_sbu_mux_default>;
+		pinctrl-names = "default";
+
+		mode-switch;
+		orientation-switch;
 
 		port {
-			usbc_dp_con_in: endpoint {
-				remote-endpoint = <&usb_1_qmpphy_out>;
+			usb_sbu_mux_in: endpoint {
+				remote-endpoint = <&usbc_con_sbu>;
 			};
 		};
 	};
@@ -693,8 +703,40 @@
 		usb-role-switch = <&usb_1_dwc3>;
 		maxim,otg-min-capacity-percent = <15>;
 		/* firmware source capability at boot: detects OTG adapters */
-		maxim,usbc-source-mode = <1>;
+		maxim,usbc-source-mode = <3>;
 		maxim,safety-timer-sec = <36000>;
+
+		/*
+		 * Video output: the firmware's vendor messages (source mode 3),
+		 * DisplayPort through the redriver and the AUX switch.
+		 */
+		connector {
+			compatible = "usb-c-connector";
+			label = "USB-C";
+			power-role = "dual";
+			data-role = "dual";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@1 {
+					reg = <1>;
+
+					usbc_con_ss: endpoint {
+						remote-endpoint = <&ps5169_out>;
+					};
+				};
+
+				port@2 {
+					reg = <2>;
+
+					usbc_con_sbu: endpoint {
+						remote-endpoint = <&usb_sbu_mux_in>;
+					};
+				};
+			};
+		};
 	};
 
 	/*
@@ -868,6 +910,45 @@
 		cirrus,asp-sdout-hiz = <3>;
 		cirrus,gpio2-src-select = <2>;
 		cirrus,gpio2-output-enable;
+	};
+};
+
+/* stock qupv3_se14_i2c: the USB-C redriver */
+&i2c14 {
+	status = "okay";
+
+	typec-mux@28 {
+		compatible = "parade,ps5169";
+		reg = <0x28>;
+
+		/* stock combo,redriver_en */
+		enable-gpios = <&tlmm 8 GPIO_ACTIVE_HIGH>;
+		pinctrl-0 = <&ps5169_default>;
+		pinctrl-names = "default";
+
+		retimer-switch;
+		orientation-switch;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				ps5169_out: endpoint {
+					remote-endpoint = <&usbc_con_ss>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				ps5169_in: endpoint {
+					remote-endpoint = <&usb_1_qmpphy_out>;
+				};
+			};
+		};
 	};
 };
 
@@ -1139,6 +1220,20 @@
 	/* SPI of the fingerprint sensor, owned by TrustZone */
 	gpio-reserved-ranges = <20 4>;
 
+	ps5169_default: ps5169-default-state {
+		pins = "gpio8";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	usb_sbu_mux_default: usb-sbu-mux-default-state {
+		pins = "gpio10", "gpio47";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
 	/* Primary TDM to the speaker amplifiers (stock pri_tdm_*_active) */
 	pri_tdm_active: pri-tdm-active-state {
 		sck-pins {
@@ -1399,7 +1494,7 @@
 };
 
 &usb_1_qmpphy_out {
-	remote-endpoint = <&usbc_dp_con_in>;
+	remote-endpoint = <&ps5169_in>;
 };
 
 &usb_1_hsphy {
