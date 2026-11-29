@@ -397,6 +397,18 @@
 			no-map;
 		};
 	};
+
+	/* end of the DisplayPort chain; without it the whole display would defer */
+	usbc-dp-connector {
+		compatible = "dp-connector";
+		type = "full-size";
+
+		port {
+			usbc_dp_con_in: endpoint {
+				remote-endpoint = <&usb_1_qmpphy_out>;
+			};
+		};
+	};
 };
 
 /* Audio DSP. Samsung-signed image from NON-HLOS (tools/extract-adsp.py). */
@@ -519,6 +531,14 @@
 			regulator-name = "vreg_l17a_3p0";
 			regulator-min-microvolt = <2496000>;
 			regulator-max-microvolt = <3008000>;
+			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
+		};
+
+		/* QMP USB3/DP PHY core, stock L18A at 0.912 V */
+		vreg_l18a_0p912: ldo18 {
+			regulator-name = "vreg_l18a_0p912";
+			regulator-min-microvolt = <912000>;
+			regulator-max-microvolt = <912000>;
 			regulator-initial-mode = <RPMH_REGULATOR_MODE_HPM>;
 		};
 	};
@@ -853,6 +873,15 @@
 
 &mdss {
 	status = "okay";
+};
+
+&mdss_dp {
+	status = "okay";
+};
+
+&mdss_dp_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&usb_1_qmpphy_dp_in>;
 };
 
 &mdss_dsi0 {
@@ -1352,6 +1381,25 @@
 	maximum-speed = "high-speed";
 	phys = <&usb_1_hsphy>;
 	phy-names = "usb2-phy";
+};
+
+/*
+ * USB-C video out (DisplayPort Alt Mode), docs/usbc-dp-design.md. The combo PHY
+ * only serves DP here; USB stays at high speed on the HS PHY.
+ */
+&usb_1_qmpphy {
+	status = "okay";
+	mode-switch;
+	vdda-phy-supply = <&vreg_l18a_0p912>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+};
+
+&usb_1_qmpphy_dp_in {
+	remote-endpoint = <&mdss_dp_out>;
+};
+
+&usb_1_qmpphy_out {
+	remote-endpoint = <&usbc_dp_con_in>;
 };
 
 &usb_1_hsphy {
