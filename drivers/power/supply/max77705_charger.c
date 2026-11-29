@@ -8,6 +8,7 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/cleanup.h>
 #include <linux/devm-helpers.h>
 #include <linux/delay.h>
 #include <linux/i2c.h>
@@ -34,7 +35,6 @@ static const char *max77705_charger_manufacturer	= "Maxim Integrated";
 #define MAX77705_TEMP_FAULT_HIGH_MC	95000
 #define MAX77705_CHG_DTLS_WDT_EXPIRED	0x0b
 /* USB-C block (0x25): BC_STATUS, as the vendor MUIC driver reads it */
-#define MAX77705_USBC_ADDR		0x25
 #define MAX77705_USBC_REG_BC_STATUS	0x08
 #define MAX77705_BC_CHGTYP_MASK		GENMASK(1, 0)
 #define MAX77705_BC_CHGTYP_SDP		1
@@ -1422,15 +1422,23 @@ static void max77705_set_role(struct max77705_charger_data *chg, enum usb_role r
 			 chg->cc_stat);
 }
 
-/* one mailbox command with one data byte; the answer must echo the opcode */
-static int max77705_usbc_cmd(struct max77705_charger_data *chg, u8 opcode, u8 val)
+/*
+ * One mailbox command: opcode and data out; the answer starts with the opcode.
+ * @rx, if given, receives @rx_len bytes of it, opcode included.
+ */
+int max77705_usbc_xfer(struct max77705_charger_data *chg, u8 opcode, const u8 *tx,
+		       unsigned int tx_len, u8 *rx, unsigned int rx_len, unsigned int wait_ms)
 {
 	union i2c_smbus_data data;
 	int ret;
 
-	data.block[0] = 2;
+	if (tx_len >= I2C_SMBUS_BLOCK_MAX || rx_len > I2C_SMBUS_BLOCK_MAX)
+		return -EINVAL;
+	guard(mutex)(&chg->usbc_mbox);
+
+	data.block[0] = tx_len + 1;
 	data.block[1] = opcode;
-	data.block[2] = val;
+	memcpy(&data.block[2], tx, tx_len);
 	ret = i2c_smbus_xfer(chg->usbc_adap, MAX77705_USBC_ADDR, 0, I2C_SMBUS_WRITE,
 			     MAX77705_USBC_REG_OPCODE, I2C_SMBUS_I2C_BLOCK_DATA, &data);
 	if (ret)
@@ -1440,16 +1448,26 @@ static int max77705_usbc_cmd(struct max77705_charger_data *chg, u8 opcode, u8 va
 			     MAX77705_USBC_REG_OPCODE_END, I2C_SMBUS_BYTE_DATA, &data);
 	if (ret)
 		return ret;
-	msleep(MAX77705_USBC_CMD_WAIT_MS);
+	msleep(wait_ms);
+	data.block[0] = rx ? rx_len : 1;
 	ret = i2c_smbus_xfer(chg->usbc_adap, MAX77705_USBC_ADDR, 0, I2C_SMBUS_READ,
-			     MAX77705_USBC_REG_OPCODE_RESP, I2C_SMBUS_BYTE_DATA, &data);
+			     MAX77705_USBC_REG_OPCODE_RESP, I2C_SMBUS_I2C_BLOCK_DATA, &data);
 	if (ret)
 		return ret;
-	if (data.byte != opcode) {
-		dev_warn(chg->dev, "USB-C command 0x%02x: answered 0x%02x\n", opcode, data.byte);
+	if (data.block[1] != opcode) {
+		dev_warn(chg->dev, "USB-C command 0x%02x: answered 0x%02x\n", opcode,
+			 data.block[1]);
 		return -EIO;
 	}
+	if (rx)
+		memcpy(rx, &data.block[1], rx_len);
 	return 0;
+}
+
+/* one mailbox command with one data byte */
+static int max77705_usbc_cmd(struct max77705_charger_data *chg, u8 opcode, u8 val)
+{
+	return max77705_usbc_xfer(chg, opcode, &val, 1, NULL, 0, MAX77705_USBC_CMD_WAIT_MS);
 }
 
 /*
@@ -1523,6 +1541,11 @@ static void max77705_usbc_work(struct work_struct *work)
 		}
 	}
 
+	/* video, in its own work: any other reading, or a VBUS fault, ends it */
+	if (chg->usbc_ready)
+		max77705_dp_set_attached(chg, chg->cc_stat == MAX77705_CC_CCSTAT_SOURCE &&
+					 raw == chg->cc_stat && !chg->boost_fault);
+
 	if (chg->usbc_ready)
 		queue_delayed_work(system_wq, &chg->usbc_work,
 				   msecs_to_jiffies(MAX77705_USBC_POLL_MS));
@@ -1551,6 +1574,7 @@ static void max77705_usbc_stop(void *data)
 	max77705_boost_off(chg, "driver stop");
 	mutex_unlock(&chg->lock);
 	cancel_delayed_work_sync(&chg->usbc_work);
+	max77705_dp_release(chg);
 	mutex_lock(&chg->lock);
 	max77705_boost_off(chg, "driver stop");
 	if (chg->role_sw) {
@@ -1726,6 +1750,9 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 	ret = devm_mutex_init(dev, &chg->lock);
 	if (ret)
 		return ret;
+	ret = devm_mutex_init(dev, &chg->usbc_mbox);
+	if (ret)
+		return ret;
 	INIT_DELAYED_WORK(&chg->safety_work, max77705_safety_work);
 
 	chg->temp_chan = devm_iio_channel_get(dev, "battery-temp");
@@ -1857,6 +1884,10 @@ static int max77705_charger_probe(struct i2c_client *i2c)
 		ret = devm_device_add_group(dev, &max77705_usbc_group);
 		if (ret)
 			return ret;
+		/* video is optional: charging must not depend on it */
+		ret = max77705_dp_init(chg);
+		if (ret)
+			dev_warn(dev, "no video output: %d\n", ret);
 		/* registered last: runs first on unbind, VBUS output off */
 		ret = devm_add_action_or_reset(dev, max77705_usbc_stop, chg);
 		if (ret)

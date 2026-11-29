@@ -216,6 +216,7 @@ struct max77705_charger_data {
 	struct iio_channel	*temp_chan;
 	struct delayed_work	safety_work;
 	struct mutex		lock;
+	struct mutex		usbc_mbox;	/* one USB-C mailbox command at a time */
 	bool			safety_ready;
 	bool			user_inhibit;
 	struct power_supply	*fg_psy;	/* battery, for the capacity window */
@@ -251,7 +252,8 @@ struct max77705_charger_data {
 	bool			boost_fault;	/* tripped: no boost until detach */
 	unsigned int		otg_soc_min;	/* no boost below this capacity, % */
 	unsigned long		boost_offs;
-	struct i2c_adapter	*usbc_adap;	/* USB-C block, read only, not claimed */
+	struct i2c_adapter	*usbc_adap;	/* USB-C block, not claimed */
+	struct max77705_dp	*dp;		/* video output, NULL without it */
 	int			usb_type;
 	unsigned int		cv_reg;		/* encoded target, from DT */
 	unsigned long		limit_rewrites;
@@ -262,5 +264,17 @@ struct max77705_charger_data {
 	bool			temp_valid;
 	bool			wdt_expired_logged;
 };
+
+/* USB-C block of the same chip: address, and the firmware's mailbox */
+#define MAX77705_USBC_ADDR		0x25
+#define MAX77705_USBC_SOURCE_VDM	3	/* SET_ALTERNATEMODE: source + VDM */
+
+int max77705_usbc_xfer(struct max77705_charger_data *chg, u8 opcode, const u8 *tx,
+		       unsigned int tx_len, u8 *rx, unsigned int rx_len, unsigned int wait_ms);
+
+/* max77705_dp.c; set_attached runs under chg->lock and only takes note */
+int max77705_dp_init(struct max77705_charger_data *chg);
+void max77705_dp_set_attached(struct max77705_charger_data *chg, bool attached);
+void max77705_dp_release(struct max77705_charger_data *chg);
 
 #endif /* __MAX77705_CHARGER_H */
