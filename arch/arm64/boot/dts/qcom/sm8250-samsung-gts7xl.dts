@@ -684,13 +684,13 @@
 		input-current-limit-microamp = <475000>;
 		/*
 		 * Wall charger (BC1.2 DCP, read from the USB-C block): 1800 mA,
-		 * the stock cable-info default_input_current (0x708), and 1500 mA
-		 * charge current. Anything not positively a DCP gets 475 mA input
+		 * the stock cable-info default_input_current (0x708), and 2100 mA
+		 * charge current (stock TA). Anything not positively a DCP gets 475 mA input
 		 * and the battery's 450 mA. CV, temperatures, timer unchanged.
 		 */
 		maxim,dcp-input-current-limit-microamp = <1800000>;
 		/* stock charges at 2100 mA on a TA (cable-info default_charging_current) */
-		maxim,dcp-constant-charge-current-microamp = <1500000>;
+		maxim,dcp-constant-charge-current-microamp = <2100000>;
 		/*
 		 * Type-C current advertisement (sink, VBUS present): stock
 		 * rp_current_rp2 0x578 = 1400 mA, rp_current_rp3 0xbb8 = 3000 mA.
