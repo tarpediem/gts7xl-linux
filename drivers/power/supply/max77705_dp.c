@@ -21,6 +21,7 @@
 #include <linux/regmap.h>
 #include <linux/usb/role.h>
 #include <linux/workqueue.h>
+#include <linux/moduleparam.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/power/max77705_charger.h>
@@ -43,11 +44,24 @@
 /* a hot plug sent before the display driver listens is lost: let it bind first */
 #define MAX77705_DP_BOOT_DELAY_MS	15000
 
-/* bytes as the stock driver sends them (Enter Mode; Configure: pin C) */
+/* powered dock or monitor: ask who it is, again if nothing came of it */
+#define MAX77705_DP_IDENT_POLLS		5
+#define MAX77705_DP_IDENT_TRIES		3
+
+/* bytes as the stock driver sends them (Identity; Enter Mode; Configure: pin C) */
+static const u8 max77705_dp_discover_identity[] = { 0x09, 0x01, 0x80, 0x00, 0xff };
 static const u8 max77705_dp_enter_mode[] = { 0x09, 0x04, 0x81, 0x01, 0xff };
 static const u8 max77705_dp_configure_c[] = {
 	0x0a, 0x11, 0x81, 0x01, 0xff, 0x06, 0x04, 0x00, 0x00,
 };
+
+/*
+ * A monitor that powers the tablet says HPD before its panel can lock: turned on
+ * at once it stays black until the next mode set. Tell the display later.
+ */
+static unsigned int powered_hpd_delay = 5;
+module_param(powered_hpd_delay, uint, 0644);
+MODULE_PARM_DESC(powered_hpd_delay, "Seconds from HPD to display on, powered USB-C partner");
 
 struct max77705_dp {
 	struct max77705_charger_data *chg;
@@ -65,9 +79,11 @@ struct max77705_dp {
 	struct delayed_work work;
 	struct mutex lock;	/* everything above */
 	unsigned long not_before;
-	bool attached;		/* from the charger: we are the source */
+	bool attached;		/* from the charger: we are the source, or the host */
 	unsigned int losses;	/* from the charger: detaches seen */
 	unsigned int handled;	/* the last value of losses acted on */
+	unsigned int idle_polls; /* attached, and no discovery seen yet */
+	unsigned int hpd_wait;	/* polls left before HPD high is passed on */
 };
 
 static int max77705_dp_read_reg(struct max77705_dp *dp, u8 reg)
@@ -162,13 +178,22 @@ static void max77705_dp_apply(void *ctx, bool on)
 	}
 }
 
-static void max77705_dp_hpd(void *ctx, bool high)
+static void max77705_dp_notify(struct max77705_dp *dp, bool high)
 {
-	struct max77705_dp *dp = ctx;
-
 	dev_info(dp->chg->dev, "DisplayPort HPD %s\n", high ? "high" : "low");
 	drm_aux_hpd_bridge_notify(&dp->bridge->dev, high ? connector_status_connected :
 							     connector_status_disconnected);
+}
+
+static void max77705_dp_hpd(void *ctx, bool high)
+{
+	struct max77705_dp *dp = ctx;
+	bool waiting = dp->hpd_wait;
+
+	dp->hpd_wait = high && READ_ONCE(dp->chg->sink_host) ? READ_ONCE(powered_hpd_delay) : 0;
+	/* low before the high was passed on: the display knows nothing of it */
+	if (!dp->hpd_wait && (high || !waiting))
+		max77705_dp_notify(dp, high);
 }
 
 static const struct max77705_dp_ops max77705_dp_ops = {
@@ -216,7 +241,31 @@ err_mux:
 	return false;
 }
 
-/* once a second while something that takes our power is attached */
+/*
+ * The firmware runs the discovery by itself when the tablet is the source, but
+ * not when a powered dock or monitor made it the host by DR_Swap (sink, DFP):
+ * the stock driver then sends Discover Identity, and the firmware goes on with
+ * the SVIDs and the modes.
+ */
+static void max77705_dp_identify(struct max77705_dp *dp)
+{
+	unsigned int polls;
+	int ret;
+
+	if (dp->sm.phase != MAX77705_DP_IDLE || !READ_ONCE(dp->chg->sink_host))
+		return;
+	polls = dp->idle_polls++;
+	if (polls % MAX77705_DP_IDENT_POLLS ||
+	    polls >= MAX77705_DP_IDENT_POLLS * MAX77705_DP_IDENT_TRIES)
+		return;
+	ret = max77705_usbc_xfer(dp->chg, MAX77705_DP_OP_SET_VDM_REQ,
+				 max77705_dp_discover_identity,
+				 sizeof(max77705_dp_discover_identity), NULL, 0,
+				 MAX77705_DP_VDM_WAIT_MS);
+	dev_info(dp->chg->dev, "powered USB-C partner, Discover Identity sent (%d)\n", ret);
+}
+
+/* once a second while a USB-C partner we are the host of is attached */
 static void max77705_dp_work(struct work_struct *work)
 {
 	struct max77705_dp *dp = container_of(to_delayed_work(work), struct max77705_dp, work);
@@ -231,6 +280,7 @@ static void max77705_dp_work(struct work_struct *work)
 	/* a detach, however short: start over */
 	if (losses != dp->handled) {
 		dp->handled = losses;
+		dp->idle_polls = 0;
 		max77705_dp_sm_reset(&dp->sm, &max77705_dp_ops, dp);
 	}
 
@@ -251,8 +301,12 @@ static void max77705_dp_work(struct work_struct *work)
 
 	vdm = max77705_dp_read_reg(dp, MAX77705_DP_REG_VDM_INT);
 	pd = max77705_dp_read_reg(dp, MAX77705_DP_REG_PD_INT);
-	if (vdm >= 0 && pd >= 0)
+	if (vdm >= 0 && pd >= 0) {
+		if (dp->hpd_wait && !--dp->hpd_wait)
+			max77705_dp_notify(dp, true);
 		max77705_dp_sm_poll(&dp->sm, vdm, pd, &max77705_dp_ops, dp);
+		max77705_dp_identify(dp);
+	}
 again:
 	if (!dp->broken)
 		queue_delayed_work(system_freezable_wq, &dp->work,
@@ -262,7 +316,8 @@ out:
 }
 
 /*
- * From the charger's USB-C poll, every time: are we feeding something? Only
+ * From the charger's USB-C poll, every time: are we feeding something, or the
+ * host of something powered? Only
  * takes note, so that the poll is never held up.
  */
 void max77705_dp_set_attached(struct max77705_charger_data *chg, bool attached)
