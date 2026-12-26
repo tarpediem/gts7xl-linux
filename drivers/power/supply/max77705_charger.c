@@ -49,6 +49,10 @@ static const char *max77705_charger_manufacturer	= "Maxim Integrated";
 #define MAX77705_CC_CCSTAT		GENMASK(2, 0)	/* attach state */
 #define MAX77705_CC_CCSTAT_SINK		1
 #define MAX77705_CC_CCSTAT_SOURCE	2	/* a sink is attached: host role */
+/* PD_STATUS1, as the vendor max77705_pd driver reads it */
+#define MAX77705_USBC_REG_PD_STATUS1	0x0d
+#define MAX77705_PD_DATAROLE_DFP	BIT(7)	/* PD data role: 1 = DFP (host) */
+#define MAX77705_PD_PS_RDY		BIT(4)	/* PD contract in place */
 /* USB-C firmware mailbox, as the vendor max77705_usbc driver uses it */
 #define MAX77705_USBC_REG_OPCODE	0x21	/* opcode, then its data */
 #define MAX77705_USBC_REG_OPCODE_END	0x41	/* 0 closes a short command */
@@ -1234,6 +1238,12 @@ static void max77705_safety_check(struct max77705_charger_data *chg)
  * -> device. The role only changes on a debounced CCStat change, so a role
  * written by hand to /sys/class/usb_role stays until the next attach change.
  *
+ * A powered dock or hub (PD source) attaches the tablet as sink, then swaps
+ * the data role so the tablet is the host (PD DR_Swap, run by the firmware).
+ * While the tablet is a sink with a PD contract, PD_STATUS1 DataRole gives
+ * the data role: DFP -> host role, with the data switch set (the firmware
+ * leaves it open after a detach), UFP (PC, plain charger) -> device role.
+ *
  * VBUS output is the charger's OTG boost (CNFG_00 MODE 0x0a), 900 mA limit
  * as stock (CNFG_02 OTG_ILIM). Off by default: otg_vbus = auto allows it.
  * It is switched on only when every check passes, and checked every poll
@@ -1252,6 +1262,20 @@ static int max77705_read_cc_stat(struct max77705_charger_data *chg)
 	if (ret)
 		return ret;
 	return FIELD_GET(MAX77705_CC_CCSTAT, data.byte);
+}
+
+/* 1 = PD contract and data role DFP (host), 0 = not, < 0 = read error */
+static int max77705_read_pd_dfp(struct max77705_charger_data *chg)
+{
+	union i2c_smbus_data data;
+	int ret;
+
+	ret = i2c_smbus_xfer(chg->usbc_adap, MAX77705_USBC_ADDR, 0, I2C_SMBUS_READ,
+			     MAX77705_USBC_REG_PD_STATUS1, I2C_SMBUS_BYTE_DATA, &data);
+	if (ret)
+		return ret;
+	return (data.byte & (MAX77705_PD_DATAROLE_DFP | MAX77705_PD_PS_RDY)) ==
+	       (MAX77705_PD_DATAROLE_DFP | MAX77705_PD_PS_RDY);
 }
 
 /* 1 = no outside VBUS and no valid CHGIN, 0 = there is, < 0 = unknown */
@@ -1525,6 +1549,7 @@ static void max77705_usbc_work(struct work_struct *work)
 
 	if (raw >= 0 && chg->cc_stat_count >= MAX77705_CC_DEBOUNCE && raw != chg->cc_stat) {
 		chg->cc_stat = raw;
+		chg->sink_host = false;
 		if (raw == MAX77705_CC_CCSTAT_SOURCE) {
 			/* the firmware leaves the data switch open after a detach */
 			if (chg->usbc_source_mode &&
@@ -1540,9 +1565,26 @@ static void max77705_usbc_work(struct work_struct *work)
 		}
 	}
 
-	/* video, in its own work: any other reading, or a VBUS fault, ends it */
+	/* sink: the PD data role (DR_Swap by a powered dock) picks host or device */
+	if (raw == MAX77705_CC_CCSTAT_SINK && chg->cc_stat == MAX77705_CC_CCSTAT_SINK) {
+		int dfp = max77705_read_pd_dfp(chg);
+
+		if (dfp >= 0 && dfp != chg->sink_host) {
+			chg->sink_host = dfp;
+			if (dfp && max77705_usbc_cmd(chg, MAX77705_USBC_OP_CTRL1_W,
+						     MAX77705_USBC_COM_USB))
+				dev_warn(chg->dev, "USB data switch not set\n");
+			max77705_set_role(chg, dfp ? USB_ROLE_HOST : USB_ROLE_DEVICE);
+		}
+	}
+
+	/*
+	 * video, in its own work: as source, or as a powered dock's host (sink,
+	 * DFP); any other reading, or a VBUS fault, ends it
+	 */
 	if (chg->usbc_ready)
-		max77705_dp_set_attached(chg, chg->cc_stat == MAX77705_CC_CCSTAT_SOURCE &&
+		max77705_dp_set_attached(chg, (chg->cc_stat == MAX77705_CC_CCSTAT_SOURCE ||
+					       chg->sink_host) &&
 					 raw == chg->cc_stat && !chg->boost_fault);
 
 	if (chg->usbc_ready)

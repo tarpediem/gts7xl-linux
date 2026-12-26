@@ -245,6 +245,7 @@ struct max77705_charger_data {
 	int			cc_stat;	/* debounced CCStat, -1 unknown */
 	int			cc_stat_seen;	/* last raw CCStat */
 	int			cc_stat_count;	/* consecutive equal reads */
+	bool			sink_host;	/* sink, PD data role DFP: host role */
 	bool			otg_vbus_auto;	/* boost allowed (sysfs, default off) */
 	u8			usbc_source_mode; /* last SET_ALTERNATEMODE, 0 = none */
 	u8			usbc_boot_mode;	/* from DT, sent once by the first poll */
