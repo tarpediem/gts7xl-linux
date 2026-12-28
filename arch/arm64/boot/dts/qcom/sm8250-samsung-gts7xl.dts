@@ -40,6 +40,7 @@
 /delete-node/ &adsp_mem;
 /delete-node/ &spss_mem;
 /delete-node/ &cdsp_secure_heap;
+/delete-node/ &adsp_rpc_remote_heap_mem;
 
 / {
 	model = "Samsung Galaxy Tab S7+ 5G";
