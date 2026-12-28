@@ -22,11 +22,14 @@
 
 #include <linux/backlight.h>
 #include <linux/delay.h>
+#include <linux/devm-helpers.h>
 #include <linux/device-id/of.h>
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/pinctrl/consumer.h>
 #include <linux/regulator/consumer.h>
+#include <linux/workqueue.h>
 
 #include <video/mipi_display.h>
 
@@ -38,6 +41,7 @@
 
 #define S6TUUM3_MAX_BRIGHTNESS		255	/* normal range, no HBM */
 #define S6TUUM3_DEFAULT_BRIGHTNESS	128	/* 183 cd/m2 in the vendor table */
+#define S6TUUM3_FIRST_FRAME_MS		50	/* 6 frames at 120 Hz */
 
 struct s6tuum3 {
 	struct drm_panel panel;
@@ -46,6 +50,8 @@ struct s6tuum3 {
 	struct regulator *vddlcd;
 	struct gpio_desc *reset_gpio;
 	struct gpio_desc *tcon_rdy_gpio;
+	struct delayed_work display_on_work;
+	struct mutex cmd_lock;	/* register offset (B0h) + write pairs */
 	bool enabled;
 	bool initialised;	/* last enable() completed without error */
 	bool first_display_on_done;
@@ -286,6 +292,43 @@ static void s6tuum3_tcon_prepare(struct s6tuum3 *ctx)
 		dev_info(dev, "TCON ready after %d ms\n", i + 200);
 }
 
+/*
+ * ss_event_frame_update(): the vendor kernel sends display on after the first
+ * frame has been transferred. The panel memory holds garbage after a power on,
+ * and it shows on the screen if display on goes out earlier. A drm_panel has no
+ * hook for the end of the first frame, so leave it some time instead.
+ */
+static void s6tuum3_display_on_work(struct work_struct *work)
+{
+	struct s6tuum3 *ctx = container_of(to_delayed_work(work),
+					   struct s6tuum3, display_on_work);
+	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
+
+	guard(mutex)(&ctx->cmd_lock);
+
+	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
+	mipi_dsi_msleep(&dsi_ctx, 17);
+	/* UPI sync 70 us */
+	s6tuum3_long(&dsi_ctx, 0xb0, 0x00, 0x78);
+	s6tuum3_long(&dsi_ctx, 0xcb, 0x70, 0x33);
+
+	/* First display on after boot: clear status bits */
+	if (!ctx->first_display_on_done && !dsi_ctx.accum_err) {
+		usleep_range(18000, 18100);
+		s6tuum3_long(&dsi_ctx, 0xf8, 0x58, 0x00, 0xd0, 0x1d);
+		s6tuum3_long(&dsi_ctx, 0xf9, 0x00, 0x00, 0x00, 0x00);
+		if (!dsi_ctx.accum_err)
+			ctx->first_display_on_done = true;
+	}
+
+	/* Take the reset path on the next enable() */
+	if (dsi_ctx.accum_err) {
+		dev_err(&ctx->dsi->dev, "display on failed: %d\n",
+			dsi_ctx.accum_err);
+		ctx->initialised = false;
+	}
+}
+
 static int s6tuum3_enable(struct drm_panel *panel)
 {
 	struct s6tuum3 *ctx = to_s6tuum3(panel);
@@ -305,26 +348,6 @@ static int s6tuum3_enable(struct drm_panel *panel)
 	s6tuum3_brightness(&dsi_ctx, level, false);
 
 	/*
-	 * ss_event_frame_update(): the vendor kernel sends display on after
-	 * the first frame has been transferred; a drm_panel has no such hook,
-	 * so it goes out here, before the first frame.
-	 */
-	mipi_dsi_dcs_set_display_on_multi(&dsi_ctx);
-	mipi_dsi_msleep(&dsi_ctx, 17);
-	/* UPI sync 70 us */
-	s6tuum3_long(&dsi_ctx, 0xb0, 0x00, 0x78);
-	s6tuum3_long(&dsi_ctx, 0xcb, 0x70, 0x33);
-
-	/* First display on after boot: clear status bits */
-	if (!ctx->first_display_on_done && !dsi_ctx.accum_err) {
-		usleep_range(18000, 18100);
-		s6tuum3_long(&dsi_ctx, 0xf8, 0x58, 0x00, 0xd0, 0x1d);
-		s6tuum3_long(&dsi_ctx, 0xf9, 0x00, 0x00, 0x00, 0x00);
-		if (!dsi_ctx.accum_err)
-			ctx->first_display_on_done = true;
-	}
-
-	/*
 	 * Never fail: drm_panel_disable() is skipped after a failed enable(),
 	 * and the panel must still get display off before its power is cut
 	 * (the vendor kernel ignores TX errors and always runs the off path).
@@ -339,6 +362,9 @@ static int s6tuum3_enable(struct drm_panel *panel)
 	}
 
 	ctx->enabled = true;
+	schedule_delayed_work(&ctx->display_on_work,
+			      msecs_to_jiffies(S6TUUM3_FIRST_FRAME_MS));
+
 	return 0;
 }
 
@@ -348,6 +374,7 @@ static int s6tuum3_disable(struct drm_panel *panel)
 	struct mipi_dsi_multi_context dsi_ctx = { .dsi = ctx->dsi };
 
 	ctx->enabled = false;
+	cancel_delayed_work_sync(&ctx->display_on_work);
 
 	/* qcom,mdss-dsi-off-command: display off, wait 100 ms */
 	mipi_dsi_dcs_set_display_off_multi(&dsi_ctx);
@@ -417,6 +444,7 @@ static int s6tuum3_bl_update_status(struct backlight_device *bl)
 	if (!ctx->enabled || backlight_is_blank(bl))
 		return 0;
 
+	guard(mutex)(&ctx->cmd_lock);
 	s6tuum3_brightness(&dsi_ctx, backlight_get_brightness(bl), true);
 
 	return dsi_ctx.accum_err;
@@ -442,6 +470,15 @@ static int s6tuum3_probe(struct mipi_dsi_device *dsi)
 				   DRM_MODE_CONNECTOR_DSI);
 	if (IS_ERR(ctx))
 		return PTR_ERR(ctx);
+
+	ret = devm_mutex_init(dev, &ctx->cmd_lock);
+	if (ret)
+		return ret;
+
+	ret = devm_delayed_work_autocancel(dev, &ctx->display_on_work,
+					   s6tuum3_display_on_work);
+	if (ret)
+		return ret;
 
 	ctx->vddlcd = devm_regulator_get(dev, "vddlcd");
 	if (IS_ERR(ctx->vddlcd))
