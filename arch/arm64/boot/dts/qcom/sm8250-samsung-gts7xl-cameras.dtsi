@@ -107,6 +107,10 @@
 	};
 };
 
+/*
+ * rotation: the panel scans out in landscape and the three sensors are upright that
+ * way. Samsung's 90 and 270 degrees are relative to portrait.
+ */
 &cci0 {
 	status = "okay";
 };
@@ -138,7 +142,7 @@
 		lens-focus = <&cam_rear_focus>;
 
 		orientation = <1>;
-		rotation = <90>;
+		rotation = <0>;
 
 		port {
 			cam_rear_ep: endpoint {
@@ -169,7 +173,7 @@
 		pinctrl-names = "default";
 
 		orientation = <0>;
-		rotation = <270>;
+		rotation = <0>;
 
 		port {
 			cam_front_ep: endpoint {
@@ -200,7 +204,7 @@
 		pinctrl-names = "default";
 
 		orientation = <1>;
-		rotation = <90>;
+		rotation = <0>;
 
 		port {
 			cam_wide_ep: endpoint {
