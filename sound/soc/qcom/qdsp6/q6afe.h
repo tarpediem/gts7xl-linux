@@ -192,6 +192,9 @@ struct q6afe_tdm_cfg {
 	u16	nslots_per_frame;
 	u16	slot_width;
 	u16	slot_mask;
+	u16	data_out_enable;
+	u16	invert_sync;
+	u16	data_delay;
 	u32	data_align_type;
 	u16	ch_mapping[AFE_MAX_CHAN_COUNT];
 };
