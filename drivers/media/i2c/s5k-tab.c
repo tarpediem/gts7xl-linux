@@ -271,6 +271,59 @@ static const struct cci_reg_sequence s5k4ha_mode_small[] = {
 	{ CCI_REG8(0x3942), 0x41 },
 };
 
+/* 1632x1224, 2x2 binning of the whole picture. Not a stock mode. */
+static const struct cci_reg_sequence s5k4ha_mode_half[] = {
+	{ CCI_REG8(0x0137), 0x34 },
+	{ CCI_REG8(0x0301), 0x04 },
+	{ CCI_REG8(0x0305), 0x04 },
+	{ CCI_REG8(0x0306), 0x00 },
+	{ CCI_REG8(0x0307), 0x74 },
+	{ CCI_REG8(0x3c1f), 0x00 },
+	{ CCI_REG8(0x030d), 0x04 },
+	{ CCI_REG8(0x030e), 0x00 },
+	{ CCI_REG8(0x030f), 0xa5 },
+	{ CCI_REG8(0x3c17), 0x00 },
+	{ CCI_REG8(0x0340), 0x09 },
+	{ CCI_REG8(0x0341), 0xd4 },
+	{ CCI_REG8(0x0342), 0x0e },
+	{ CCI_REG8(0x0343), 0x68 },
+	{ CCI_REG8(0x0344), 0x00 },
+	{ CCI_REG8(0x0345), 0x08 },
+	{ CCI_REG8(0x0346), 0x00 },
+	{ CCI_REG8(0x0347), 0x08 },
+	{ CCI_REG8(0x0348), 0x0c },
+	{ CCI_REG8(0x0349), 0xc7 },
+	{ CCI_REG8(0x034a), 0x09 },
+	{ CCI_REG8(0x034b), 0x97 },
+	{ CCI_REG8(0x034c), 0x06 },
+	{ CCI_REG8(0x034d), 0x60 },
+	{ CCI_REG8(0x034e), 0x04 },
+	{ CCI_REG8(0x034f), 0xc8 },
+	{ CCI_REG8(0x0381), 0x01 },
+	{ CCI_REG8(0x0383), 0x01 },
+	{ CCI_REG8(0x0385), 0x01 },
+	{ CCI_REG8(0x0387), 0x03 },
+	{ CCI_REG8(0x0900), 0x01 },
+	{ CCI_REG8(0x0901), 0x22 },
+	{ CCI_REG8(0x0204), 0x00 },
+	{ CCI_REG8(0x0205), 0x20 },
+	{ CCI_REG8(0x0200), 0x0d },
+	{ CCI_REG8(0x0201), 0xd8 },
+	{ CCI_REG8(0x0202), 0x00 },
+	{ CCI_REG8(0x0203), 0x02 },
+	{ CCI_REG8(0x0820), 0x03 },
+	{ CCI_REG8(0x0821), 0x18 },
+	{ CCI_REG8(0x0822), 0x00 },
+	{ CCI_REG8(0x0823), 0x00 },
+	{ CCI_REG8(0x0112), 0x0a },
+	{ CCI_REG8(0x0113), 0x0a },
+	{ CCI_REG8(0x0114), 0x03 },
+	{ CCI_REG8(0x3929), 0x3f },
+	{ CCI_REG8(0x0101), 0x03 },
+	{ CCI_REG8(0x3941), 0x0b },
+	{ CCI_REG8(0x3942), 0x41 },
+};
+
 static const struct cci_reg_sequence s5k5e9_mode_small[] = {
 	{ CCI_REG8(0x0137), 0x33 },
 	{ CCI_REG8(0x0301), 0x06 },
@@ -337,6 +390,7 @@ struct s5ktab_mode {
 
 static const struct s5ktab_mode s5k4ha_modes[] = {
 	S5KTAB_MODE(3264, 2448, 3688, 2516, s5k4ha_mode),
+	S5KTAB_MODE(1632, 1224, 3688, 2516, s5k4ha_mode_half),
 	S5KTAB_MODE(800, 600, 3688, 2516, s5k4ha_mode_small),
 };
 
