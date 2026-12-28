@@ -1541,3 +1541,5 @@
 	firmware-name = "qcom/sm8250/samsung/gts7xl/venus.mbn";
 	status = "okay";
 };
+
+#include "sm8250-samsung-gts7xl-cameras.dtsi"

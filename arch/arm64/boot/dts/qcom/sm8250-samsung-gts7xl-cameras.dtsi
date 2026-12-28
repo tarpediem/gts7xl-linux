@@ -1,0 +1,293 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Samsung Galaxy Tab S7+ 5G (gts7xl): the three cameras.
+ *
+ * Buses, addresses, GPIOs and supplies are those of the stock tree of the
+ * SM-T976B (qcom,cam-sensor0..2, cam-res-mgr). Lane order, link frequencies
+ * and clock rates come from JeyKul's port to the Wi-Fi model:
+ * https://github.com/JeyKul/gts7xl-mainline (linux-patches 0033 to 0036).
+ *
+ * All supplies are external load switches: the SoC drives their enable pin
+ * only, no voltage is set here.
+ */
+
+#include <dt-bindings/clock/qcom,camcc-sm8250.h>
+#include <dt-bindings/media/video-interfaces.h>
+
+/ {
+	/* Shared by the three cameras: they stop answering when it is cycled */
+	vreg_cam_vio: regulator-cam-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_vio";
+		gpio = <&tlmm 37 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+		regulator-always-on;
+	};
+
+	vreg_cam_rear_vana: regulator-cam-rear-vana {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_rear_vana";
+		gpio = <&tlmm 39 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+		off-on-delay-us = <50000>;
+		vin-supply = <&vreg_cam_vio>;
+	};
+
+	vreg_cam_front_vana: regulator-cam-front-vana {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_front_vana";
+		gpio = <&tlmm 38 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+		off-on-delay-us = <50000>;
+		vin-supply = <&vreg_cam_vio>;
+	};
+
+	vreg_cam_wide_vana: regulator-cam-wide-vana {
+		compatible = "regulator-fixed";
+		regulator-name = "cam_wide_vana";
+		gpio = <&tlmm 42 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		startup-delay-us = <1000>;
+		off-on-delay-us = <50000>;
+		vin-supply = <&vreg_cam_vio>;
+	};
+};
+
+&camss {
+	/* Left at 19.2 MHz by the bootloader: too slow for the VFE to write a frame */
+	assigned-clocks = <&camcc CAM_CC_CAMNOC_AXI_CLK_SRC>,
+			  <&camcc CAM_CC_SLOW_AHB_CLK_SRC>;
+	assigned-clock-rates = <400000000>, <80000000>;
+
+	vdda-phy-supply = <&vreg_l5a_0p88>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+
+	status = "okay";
+
+	ports {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		port@0 {
+			reg = <0>;
+
+			csiphy0_ep: endpoint {
+				clock-lanes = <7>;
+				/* Wired in reverse */
+				data-lanes = <3 2 1 0>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_rear_ep>;
+			};
+		};
+
+		port@2 {
+			reg = <2>;
+
+			csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_wide_ep>;
+			};
+		};
+
+		port@3 {
+			reg = <3>;
+
+			csiphy3_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&cam_front_ep>;
+			};
+		};
+	};
+};
+
+&cci0 {
+	status = "okay";
+};
+
+&cci1 {
+	status = "okay";
+};
+
+&cci0_i2c0 {
+	/* Rear, 13 MP */
+	camera@2d {
+		compatible = "samsung,s5k3m5";
+		reg = <0x2d>;
+
+		clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK0_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 73 GPIO_ACTIVE_LOW>;
+
+		afvdd-supply = <&vreg_cam_rear_vana>;
+		vdda-supply = <&vreg_cam_rear_vana>;
+		vddd-supply = <&vreg_cam_rear_vana>;
+		vddio-supply = <&vreg_cam_vio>;
+
+		pinctrl-0 = <&cam_rear_default>;
+		pinctrl-names = "default";
+
+		lens-focus = <&cam_rear_focus>;
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			cam_rear_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <691200000>;
+				remote-endpoint = <&csiphy0_ep>;
+			};
+		};
+	};
+};
+
+&cci0_i2c1 {
+	/* Front, 8 MP */
+	camera@2d {
+		compatible = "samsung,s5k4ha";
+		reg = <0x2d>;
+
+		clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK2_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
+
+		vana-supply = <&vreg_cam_front_vana>;
+		vio-supply = <&vreg_cam_vio>;
+
+		pinctrl-0 = <&cam_front_default>;
+		pinctrl-names = "default";
+
+		orientation = <0>;
+		rotation = <270>;
+
+		port {
+			cam_front_ep: endpoint {
+				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <792000000>;
+				remote-endpoint = <&csiphy3_ep>;
+			};
+		};
+	};
+};
+
+&cci1_i2c0 {
+	/* Rear ultrawide, 5 MP */
+	camera@10 {
+		compatible = "samsung,s5k5e9";
+		reg = <0x10>;
+
+		clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clocks = <&camcc CAM_CC_MCLK1_CLK>;
+		assigned-clock-rates = <19200000>;
+
+		reset-gpios = <&tlmm 78 GPIO_ACTIVE_LOW>;
+
+		vana-supply = <&vreg_cam_wide_vana>;
+		vio-supply = <&vreg_cam_vio>;
+
+		pinctrl-0 = <&cam_wide_default>;
+		pinctrl-names = "default";
+
+		orientation = <1>;
+		rotation = <90>;
+
+		port {
+			cam_wide_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <897600000>;
+				remote-endpoint = <&csiphy2_ep>;
+			};
+		};
+	};
+};
+
+&cci1_i2c1 {
+	/* Focus motor of the rear camera, a DW9808 */
+	cam_rear_focus: lens@c {
+		compatible = "dongwoon,dw9807-vcm";
+		reg = <0x0c>;
+		vdd-supply = <&vreg_cam_rear_vana>;
+	};
+};
+
+&tlmm {
+	cam_rear_default: cam-rear-default-state {
+		mclk-pins {
+			pins = "gpio94";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		rst-pins {
+			pins = "gpio73";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		pwr-pins {
+			pins = "gpio37", "gpio39";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	cam_front_default: cam-front-default-state {
+		mclk-pins {
+			pins = "gpio96";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		rst-pins {
+			pins = "gpio30";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		pwr-pins {
+			pins = "gpio38";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	cam_wide_default: cam-wide-default-state {
+		mclk-pins {
+			pins = "gpio95";
+			function = "cam_mclk";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		rst-pins {
+			pins = "gpio78";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		pwr-pins {
+			pins = "gpio42";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+};
